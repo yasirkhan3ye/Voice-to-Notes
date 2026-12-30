@@ -1,132 +1,124 @@
-import { GoogleGenAI, Type } from "@google/genai";
-import { Category } from "../types";
+export interface TranscribeResult {
+  text: string;
+}
 
-const getApiKey = () => {
-  try {
-    return process.env.GEMINI_API_KEY || '';
-  } catch (e) {
-    return '';
+export interface PolishedNoteResult {
+  text: string;
+  detectedLanguage: string;
+  category: string;
+}
+
+export class TtsServiceError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'TtsServiceError';
+    this.status = status;
+    this.code = code;
   }
-};
+}
 
-const ai = new GoogleGenAI({ apiKey: getApiKey() });
-
-export const translateText = async (
-  text: string,
-  targetLang: string,
-  sourceLang: string = 'auto',
-  customCategories: string[] = []
-) => {
-  const categoriesStr = ['Travel', 'Business', 'Dining', 'Emergency', 'Greetings', 'Technical', 'Shopping', 'General', ...customCategories]
-    .map(c => `"${c}"`)
-    .join(' | ');
-
-  const model = ai.models.generateContent({
-    model: "gemini-3-flash-preview",
-    contents: `Translate the following text to ${targetLang}. If source language is unknown, detect it (likely Urdu, Italian, Pashto, or English).
-    
-    IMPORTANT: 
-    1. Ensure the translated text in ${targetLang} is grammatically correct and free of spelling errors. If the target language is English, apply strict grammar and spell checking.
-    2. Analyze the context, tone, and intent of the conversation to determine the most appropriate category.
-       - **Travel**: Logistics related to movement or stay.
-       - **Business**: Workplace or commercial interaction.
-       - **Dining**: Food, restaurants, ordering.
-       - **Emergency**: Urgent medical needs, safety.
-       - **Greetings**: Introductions, small talk.
-       - **Technical**: Engineering, IT, specialized equipment.
-       - **Shopping**: Purchases, prices, retail.
-       ${customCategories.length > 0 ? `- Custom categories provided by user: ${customCategories.join(', ')}` : ''}
-       - **General**: Casual conversation, daily life.
-    
-    Text: "${text}"
-    
-    Return the response in JSON format:
-    {
-      "translatedText": "string",
-      "detectedSourceLang": "string",
-      "category": ${categoriesStr}
-    }`,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          translatedText: { type: Type.STRING },
-          detectedSourceLang: { type: Type.STRING },
-          category: { type: Type.STRING },
-        },
-        required: ["translatedText", "detectedSourceLang", "category"],
-      },
-    },
-  });
-
-  const result = await model;
-  return JSON.parse(result.text || '{}');
-};
-
-export const transcribeAndTranslateAudio = async (
-  base64Audio: string,
+export const transcribeAudioBinary = async (
+  audioBlob: Blob,
   mimeType: string,
-  targetLang: string,
-  sourceLang: string = 'auto',
-  customCategories: string[] = []
-) => {
-  const categoriesStr = ['Travel', 'Business', 'Dining', 'Emergency', 'Greetings', 'Technical', 'Shopping', 'General', ...customCategories]
-    .map(c => `"${c}"`)
-    .join(' | ');
+  spokenLanguage: string = 'Auto-Detect',
+  customVocabulary: string[] = []
+): Promise<TranscribeResult> => {
+  const normalizedMime = (mimeType || audioBlob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  const metaHeader = encodeURIComponent(
+    JSON.stringify({
+      mimeType: normalizedMime,
+      spokenLanguage,
+      customVocabulary,
+    })
+  );
 
-  const model = ai.models.generateContent({
-    model: "gemini-3-flash-preview",
-    contents: {
-      parts: [
-        {
-          inlineData: {
-            mimeType: mimeType,
-            data: base64Audio,
-          },
-        },
-        {
-          text: `You are an expert audio transcriber and translator.
-1. First, accurately transcribe the provided audio in its original spoken language (which is likely either Urdu, Italian, Pashto, or English).
-2. Then, translate the transcribed text to ${targetLang}.
-3. Detect the source language.
-4. Categorize the conversation appropriately into one of these categories: ${categoriesStr}.
-
-Return the response strictly in JSON format:
-{
-  "originalText": "string",
-  "translatedText": "string",
-  "detectedSourceLang": "string",
-  "category": "string"
-}`
-        }
-      ]
+  const response = await fetch('/api/notes/transcribe', {
+    method: 'POST',
+    headers: {
+      'Content-Type': normalizedMime,
+      'X-Note-Meta': metaHeader,
     },
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          originalText: { type: Type.STRING },
-          translatedText: { type: Type.STRING },
-          detectedSourceLang: { type: Type.STRING },
-          category: { type: Type.STRING },
-        },
-        required: ["originalText", "translatedText", "detectedSourceLang", "category"],
-      },
-    },
+    body: audioBlob,
   });
 
-  const result = await model;
-  return JSON.parse(result.text || '{}');
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data?.error || 'Could not transcribe audio.');
+  }
+
+  return {
+    text: typeof data.text === 'string' ? data.text.trim() : '',
+  };
 };
 
-export const detectLanguage = async (text: string) => {
-  const model = ai.models.generateContent({
-    model: "gemini-3-flash-preview",
-    contents: `Detect the language of the following text: "${text}". Return only the language name.`,
+export const polishAndCategorizeNote = async (
+  text: string,
+  spokenLanguage: string = 'Auto-Detect',
+  cleanupEnabled: boolean = true,
+  customCategories: string[] = [],
+  customVocabulary: string[] = []
+): Promise<PolishedNoteResult> => {
+  const response = await fetch('/api/notes/polish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text,
+      spokenLanguage,
+      cleanupEnabled,
+      customCategories,
+      customVocabulary,
+    }),
   });
 
-  const result = await model;
-  return result.text?.trim() || 'Unknown';
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data?.error || 'Could not analyze note.');
+  }
+
+  return {
+    text: typeof data.text === 'string' && data.text.trim() ? data.text.trim() : text.trim(),
+    detectedLanguage:
+      typeof data.detectedLanguage === 'string' && data.detectedLanguage.trim()
+        ? data.detectedLanguage.trim()
+        : spokenLanguage === 'Auto-Detect'
+        ? 'Detected'
+        : spokenLanguage,
+    category:
+      typeof data.category === 'string' && data.category.trim() ? data.category.trim() : 'General',
+  };
+};
+
+export const synthesizeSpeechBlob = async (
+  text: string,
+  language: string = 'English',
+  voice: string = 'Kore'
+): Promise<Blob> => {
+  const response = await fetch('/api/notes/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text,
+      language,
+      voice,
+    }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new TtsServiceError(
+      data?.error || 'Could not generate voice playback.',
+      response.status,
+      typeof data?.code === 'string' ? data.code : undefined
+    );
+  }
+
+  const blob = await response.blob();
+  if (!blob || blob.size === 0) {
+    throw new TtsServiceError('Voice playback returned empty audio.', 502);
+  }
+
+  return blob;
 };

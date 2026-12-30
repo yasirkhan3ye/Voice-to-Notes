@@ -1,7 +1,10 @@
 {
   "name": "Voice to Notes",
-  "description": "A sleek, real-time AI translator with glass-morphic design and intelligent notes gallery.",
+  "description": "An editorial Voice to Notes studio with smart speech cleanup, auto-categorization, Urdu/Pashto script fidelity, and bandwidth-efficient storage.",
   "requestFramePermissions": [
     "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }

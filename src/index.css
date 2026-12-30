@@ -1,81 +1,159 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --color-primary: #256af4;
-  --color-background-dark: #050505;
-  --color-background-light: #f8fafc;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-rtl: "Noto Naskh Arabic", "Geeza Pro", "Segoe UI", Tahoma, sans-serif;
+
+  --color-paper: #f8f7f4;
+  --color-ink: #202020;
+  --color-accent: #c84b31;
+}
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #f8f7f4;
+  --bg-surface: #ffffff;
+  --bg-subtle: rgba(32, 32, 32, 0.045);
+  --fg-primary: #202020;
+  --fg-muted: rgba(32, 32, 32, 0.62);
+  --fg-faint: rgba(32, 32, 32, 0.44);
+  --border-hairline: rgba(32, 32, 32, 0.12);
+  --border-strong: rgba(32, 32, 32, 0.24);
+  --accent: #c84b31;
+  --accent-hover: #ae3e27;
+  --accent-soft: rgba(200, 75, 49, 0.1);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #202020;
+  --bg-surface: #282828;
+  --bg-subtle: rgba(248, 247, 244, 0.06);
+  --fg-primary: #f8f7f4;
+  --fg-muted: rgba(248, 247, 244, 0.66);
+  --fg-faint: rgba(248, 247, 244, 0.45);
+  --border-hairline: rgba(248, 247, 244, 0.13);
+  --border-strong: rgba(248, 247, 244, 0.26);
+  --accent: #c84b31;
+  --accent-hover: #d85a40;
+  --accent-soft: rgba(200, 75, 49, 0.2);
 }
 
 @layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
   body {
-    @apply transition-colors duration-300 font-sans;
-  }
-  
-  body.dark {
-    @apply bg-background-dark text-slate-100;
+    transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 200ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  body.light {
-    @apply bg-background-light text-slate-900;
-  }
-  
-  /* Hide scrollbar for Chrome, Safari and Opera */
-  *::-webkit-scrollbar {
-    display: none;
+  ::selection {
+    background-color: #c84b31;
+    color: #f8f7f4;
   }
 
-  /* Hide scrollbar for IE, Edge and Firefox */
-  * {
-    -ms-overflow-style: none;  /* IE and Edge */
-    scrollbar-width: none;  /* Firefox */
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #c84b31;
+    outline-offset: 2px;
   }
 }
 
 @layer components {
-  .glass {
-    @apply backdrop-blur-xl border transition-colors duration-300;
-  }
-  
-  body.dark .glass {
-    @apply bg-white/5 border-white/10;
-  }
-
-  body.light .glass {
-    @apply bg-black/5 border-black/10;
-  }
-  
-  .glass-primary {
-    @apply bg-primary/10 backdrop-blur-xl border border-primary/20;
+  .editorial-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .pulse-outer {
-    @apply absolute rounded-full border border-primary/20;
-    animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  .editorial-card:hover {
+    border-color: var(--border-strong);
   }
 
-  .masonry-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    grid-auto-rows: minmax(140px, auto);
-    gap: 1rem;
+  .editorial-input {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-hairline);
+    color: var(--fg-primary);
+    transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
-  .tile-2x2 { grid-column: span 2; grid-row: span 2; }
-  .tile-2x1 { grid-column: span 2; grid-row: span 1; }
-  .tile-1x1 { grid-column: span 1; grid-row: span 1; }
+  .editorial-input::placeholder {
+    color: var(--fg-faint);
+  }
 
-  .glow-blue { box-shadow: 0 0 15px rgba(37, 106, 244, 0.2); border: 1px solid rgba(37, 106, 244, 0.3); }
-  .glow-emerald { box-shadow: 0 0 15px rgba(16, 185, 129, 0.2); border: 1px solid rgba(16, 185, 129, 0.3); }
-  .glow-amber { box-shadow: 0 0 15px rgba(245, 158, 11, 0.2); border: 1px solid rgba(245, 158, 11, 0.3); }
-  .glow-purple { box-shadow: 0 0 15px rgba(168, 85, 247, 0.2); border: 1px solid rgba(168, 85, 247, 0.3); }
-  .glow-rose { box-shadow: 0 0 15px rgba(244, 63, 94, 0.2); border: 1px solid rgba(244, 63, 94, 0.3); }
-  .glow-pink { box-shadow: 0 0 15px rgba(236, 72, 153, 0.2); border: 1px solid rgba(236, 72, 153, 0.3); }
-  .glow-slate { box-shadow: 0 0 15px rgba(148, 163, 184, 0.2); border: 1px solid rgba(148, 163, 184, 0.3); }
+  .editorial-input:focus {
+    outline: none;
+    border-color: #c84b31;
+    background-color: var(--bg-surface);
+  }
+
+  .btn-accent {
+    background-color: #c84b31;
+    color: #f8f7f4;
+    transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .btn-accent:hover:not(:disabled) {
+    background-color: var(--accent-hover);
+  }
+
+  .btn-accent:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .btn-ink {
+    background-color: #202020;
+    color: #f8f7f4;
+    transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .dark .btn-ink {
+    background-color: #f8f7f4;
+    color: #202020;
+  }
+
+  .btn-ink:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+
+  .btn-ink:active:not(:disabled) {
+    transform: scale(0.98);
+  }
 }
 
-@keyframes pulse-ring {
-  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 106, 244, 0.7); }
-  70% { transform: scale(1); box-shadow: 0 0 0 20px rgba(37, 106, 244, 0); }
-  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 106, 244, 0); }
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

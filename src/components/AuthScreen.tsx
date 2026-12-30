@@ -1,286 +1,412 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useRef, useEffect, type FormEvent } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { Mic, Mail, Phone, Lock, User as UserIcon, ArrowRight, Loader2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { Mail, Lock, User, Chrome, ArrowRight, Sparkles, Languages, Phone, Hash, ShieldCheck } from 'lucide-react';
-import { RecaptchaVerifier, auth } from '../firebase';
+import { auth, RecaptchaVerifier, ConfirmationResult } from '../firebase';
 
-type AuthMethod = 'email' | 'phone';
+const BRAND_BARS = [16, 28, 42, 22, 54, 34, 46, 20, 38, 26, 48, 18];
 
-export const AuthScreen: React.FC = () => {
-  const [isLogin, setIsLogin] = useState(true);
-  const [authMethod, setAuthMethod] = useState<AuthMethod>('email');
+export const AuthScreen = () => {
+  const { login, signup, loginWithGoogle, loginWithPhone } = useAuth();
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [method, setMethod] = useState<'email' | 'phone'>('email');
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [verificationCode, setVerificationCode] = useState('');
-  const [confirmationResult, setConfirmationResult] = useState<any>(null);
-  const [error, setError] = useState('');
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const { login, signup, loginWithGoogle, loginWithPhone } = useAuth();
-  
-  const recaptchaRef = useRef<HTMLDivElement>(null);
-  const recaptchaVerifier = useRef<RecaptchaVerifier | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
 
   useEffect(() => {
-    if (authMethod === 'phone' && !recaptchaVerifier.current && recaptchaRef.current) {
-      recaptchaVerifier.current = new RecaptchaVerifier(auth, recaptchaRef.current, {
-        size: 'invisible',
-        callback: () => {
-          console.log('Recaptcha resolved');
+    return () => {
+      if (recaptchaRef.current) {
+        try {
+          recaptchaRef.current.clear();
+        } catch {
+          // ignore cleanup errors
         }
-      });
-    }
-  }, [authMethod]);
+        recaptchaRef.current = null;
+      }
+    };
+  }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setError('');
+    setError(null);
     setIsSubmitting(true);
     try {
-      if (authMethod === 'email') {
-        if (isLogin) {
-          await login(email, password);
-        } else {
-          await signup(email, password, name);
-        }
+      if (mode === 'login') {
+        await login(email.trim(), password);
       } else {
-        if (!confirmationResult) {
-          if (!recaptchaVerifier.current) {
-            throw new Error('Recaptcha not initialized');
-          }
-          const result = await loginWithPhone(phoneNumber, recaptchaVerifier.current);
-          setConfirmationResult(result);
-        } else {
-          await confirmationResult.confirm(verificationCode);
-        }
+        await signup(email.trim(), password, name.trim());
       }
     } catch (err: any) {
-      setError(err.message);
-      if (err.code === 'auth/invalid-phone-number') {
-        setError('Invalid phone number. Please use international format (e.g., +1234567890)');
-      }
+      setError(err?.message || 'Could not sign in. Please check your details.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const resetPhoneAuth = () => {
-    setConfirmationResult(null);
-    setVerificationCode('');
-    setError('');
+  const handleSendOtp = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const cleaned = phone.trim();
+    if (!/^\+[0-9]{6,15}$/.test(cleaned)) {
+      setError('Use international format, e.g. +14155551234.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      if (!recaptchaRef.current) {
+        recaptchaRef.current = new RecaptchaVerifier(auth, 'recaptcha-container', {
+          size: 'invisible',
+        });
+      }
+      const result = await loginWithPhone(cleaned, recaptchaRef.current);
+      setConfirmation(result);
+    } catch (err: any) {
+      setError(err?.message || 'Could not send verification code.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!confirmation || !otp.trim()) return;
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await confirmation.confirm(otp.trim());
+    } catch (err: any) {
+      setError(err?.message || 'Invalid verification code.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleGoogle = async () => {
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await loginWithGoogle();
+    } catch (err: any) {
+      setError(err?.message || 'Google sign-in failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
-    <div className="h-full bg-[#050505] text-white flex flex-col items-center justify-center p-4 relative overflow-hidden">
-      {/* Immersive Background */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute top-[-10%] left-[-10%] size-[600px] bg-primary/20 rounded-full blur-[120px] opacity-50 animate-pulse" />
-        <div className="absolute bottom-[-10%] right-[-10%] size-[600px] bg-slate-600/10 rounded-full blur-[120px] opacity-30" />
-      </div>
+    <div className="min-h-screen bg-[#f8f7f4] dark:bg-[#202020] text-[#202020] dark:text-[#f8f7f4] flex items-center justify-center p-4 sm:p-8">
+      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 rounded-3xl overflow-hidden border border-[#202020]/12 dark:border-[#f8f7f4]/12 bg-white dark:bg-[#282828]">
+        {/* Left Charcoal Editorial Brand Panel */}
+        <div className="md:col-span-5 bg-[#202020] text-[#f8f7f4] p-8 sm:p-10 flex flex-col justify-between gap-10">
+          <div className="flex items-center gap-3">
+            <div className="size-10 rounded-xl bg-[#c84b31] flex items-center justify-center shrink-0">
+              <Mic className="size-5 text-[#f8f7f4]" />
+            </div>
+            <div>
+              <p
+                className="text-lg font-semibold tracking-tight leading-none"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                Voice to Notes
+              </p>
+              <p className="text-[11px] text-[#f8f7f4]/55 mt-1">
+                English · Urdu · Italian · Pashto
+              </p>
+            </div>
+          </div>
 
-      <motion.div 
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        className="w-full max-w-md z-10"
-      >
-        <div className="text-center mb-4">
-          <motion.div className="inline-flex items-center justify-center size-12 rounded-[16px] bg-gradient-to-br from-primary/30 to-blue-600/10 border border-white/10 mb-3 shadow-2xl shadow-primary/20">
-            <Languages className="size-6 text-primary" />
-          </motion.div>
-          <h1 className="text-2xl font-bold tracking-tighter mb-1 bg-gradient-to-b from-white to-white/60 bg-clip-text text-transparent">
-            Voice to Notes
-          </h1>
-          <p className="text-slate-400 text-sm font-medium tracking-tight">
-            Your AI-powered linguistic companion.
-          </p>
+          <div className="space-y-6">
+            <h1
+              className="text-3xl sm:text-[34px] font-semibold leading-[1.12] tracking-tight"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              Speak once.
+              <br />
+              Filed neatly.
+            </h1>
+            <p className="text-sm text-[#f8f7f4]/68 leading-relaxed">
+              Capture thoughts in your own language, preview cleaned text right away, and let smart categories organize everything automatically.
+            </p>
+          </div>
+
+          {/* Acoustic Waveform Signature */}
+          <div className="pt-4 border-t border-[#f8f7f4]/12 flex items-end justify-between gap-1.5 h-16" aria-hidden="true">
+            {BRAND_BARS.map((height, idx) => (
+              <motion.span
+                key={idx}
+                initial={{ scaleY: 0.4, opacity: 0.5 }}
+                animate={{ scaleY: [0.45, 1, 0.55], opacity: [0.55, 1, 0.6] }}
+                transition={{
+                  repeat: Infinity,
+                  duration: 2.2 + (idx % 3) * 0.45,
+                  delay: idx * 0.08,
+                  ease: 'easeInOut',
+                }}
+                style={{ height: `${height}px`, transformOrigin: 'bottom' }}
+                className={`flex-1 rounded-full ${
+                  idx === 4 || idx === 6 || idx === 10 ? 'bg-[#c84b31]' : 'bg-[#f8f7f4]/30'
+                }`}
+              />
+            ))}
+          </div>
         </div>
 
-        <div className="p-8 rounded-[32px] bg-gradient-to-br from-white/10 to-white/5 border border-white/20 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.8),inset_0_1px_1px_rgba(255,255,255,0.2)] backdrop-blur-[64px] relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent" />
-          
-          <div className="flex items-center justify-center gap-6 mb-5">
-            <button 
-              onClick={() => { setIsLogin(true); resetPhoneAuth(); }}
-              className={`text-[11px] font-bold uppercase tracking-widest transition-all ${isLogin ? 'text-primary' : 'text-slate-500 hover:text-slate-300'}`}
+        {/* Right Form Panel */}
+        <div className="md:col-span-7 p-6 sm:p-10 flex flex-col justify-center">
+          <div className="flex items-center gap-6 border-b border-[#202020]/10 dark:border-[#f8f7f4]/10 mb-6">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError(null);
+              }}
+              className={`pb-3 text-sm font-semibold border-b-2 transition-colors -mb-[1px] ${
+                mode === 'login'
+                  ? 'border-[#c84b31] text-[#202020] dark:text-[#f8f7f4]'
+                  : 'border-transparent text-[#202020]/50 dark:text-[#f8f7f4]/50 hover:text-[#202020] dark:hover:text-[#f8f7f4]'
+              }`}
             >
-              Sign In
-              {isLogin && <motion.div layoutId="tab" className="h-0.5 bg-primary mt-1 rounded-full" />}
+              Sign in
             </button>
-            <button 
-              onClick={() => { setIsLogin(false); resetPhoneAuth(); }}
-              className={`text-[11px] font-bold uppercase tracking-widest transition-all ${!isLogin ? 'text-primary' : 'text-slate-500 hover:text-slate-300'}`}
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signup');
+                setMethod('email');
+                setConfirmation(null);
+                setError(null);
+              }}
+              className={`pb-3 text-sm font-semibold border-b-2 transition-colors -mb-[1px] ${
+                mode === 'signup'
+                  ? 'border-[#c84b31] text-[#202020] dark:text-[#f8f7f4]'
+                  : 'border-transparent text-[#202020]/50 dark:text-[#f8f7f4]/50 hover:text-[#202020] dark:hover:text-[#f8f7f4]'
+              }`}
             >
-              Join Us
-              {!isLogin && <motion.div layoutId="tab" className="h-0.5 bg-primary mt-1 rounded-full" />}
+              Create account
             </button>
           </div>
 
-          <div className="flex bg-black/20 p-1.5 rounded-2xl mb-8 border border-white/5 backdrop-blur-md shadow-inner">
-            <button 
-              onClick={() => { setAuthMethod('email'); resetPhoneAuth(); }}
-              className={`flex-1 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all ${authMethod === 'email' ? 'bg-white/20 text-white shadow-[0_4px_12px_rgba(0,0,0,0.1)] border border-white/10' : 'text-slate-400 hover:text-white'}`}
-            >
-              Email
-            </button>
-            <button 
-              onClick={() => { setAuthMethod('phone'); resetPhoneAuth(); }}
-              className={`flex-1 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all ${authMethod === 'phone' ? 'bg-white/20 text-white shadow-[0_4px_12px_rgba(0,0,0,0.1)] border border-white/10' : 'text-slate-400 hover:text-white'}`}
-            >
-              Phone
-            </button>
-          </div>
+          {mode === 'login' && (
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#202020]/5 dark:bg-[#f8f7f4]/7 mb-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setMethod('email');
+                  setError(null);
+                }}
+                className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors min-h-[38px] ${
+                  method === 'email'
+                    ? 'bg-[#202020] text-[#f8f7f4] dark:bg-[#f8f7f4] dark:text-[#202020]'
+                    : 'text-[#202020]/65 dark:text-[#f8f7f4]/65'
+                }`}
+              >
+                <Mail className="size-3.5" />
+                Email
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMethod('phone');
+                  setConfirmation(null);
+                  setError(null);
+                }}
+                className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors min-h-[38px] ${
+                  method === 'phone'
+                    ? 'bg-[#202020] text-[#f8f7f4] dark:bg-[#f8f7f4] dark:text-[#202020]'
+                    : 'text-[#202020]/65 dark:text-[#f8f7f4]/65'
+                }`}
+              >
+                <Phone className="size-3.5" />
+                Phone
+              </button>
+            </div>
+          )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <AnimatePresence mode="wait">
-              {authMethod === 'email' ? (
-                <motion.div 
-                  key="email-fields"
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 10 }}
-                  className="space-y-4"
-                >
-                  {!isLogin && (
-                    <div className="relative">
-                      <User className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
-                      <input 
-                        type="text" 
-                        placeholder="Full Name"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        className="w-full bg-black/20 border border-white/10 pl-11 pr-4 py-3 rounded-xl focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30 text-sm transition-all placeholder:text-slate-500 backdrop-blur-xl shadow-inner font-medium"
-                        required
-                      />
-                    </div>
-                  )}
-                  <div className="relative">
-                    <Mail className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
-                    <input 
-                      type="email" 
-                      placeholder="Email Address"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full bg-black/20 border border-white/10 pl-11 pr-4 py-3 rounded-xl focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30 text-sm transition-all placeholder:text-slate-500 backdrop-blur-xl shadow-inner font-medium"
-                      required
-                    />
-                  </div>
-                  <div className="relative">
-                    <Lock className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
-                    <input 
-                      type="password" 
-                      placeholder="Password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full bg-black/20 border border-white/10 pl-11 pr-4 py-3 rounded-xl focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30 text-sm transition-all placeholder:text-slate-500 backdrop-blur-xl shadow-inner font-medium"
-                      required
-                    />
-                  </div>
-                </motion.div>
-              ) : (
-                <motion.div 
-                  key="phone-fields"
-                  initial={{ opacity: 0, x: 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -10 }}
-                  className="space-y-4"
-                >
-                  {!confirmationResult ? (
-                    <div className="relative">
-                      <Phone className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
-                      <input 
-                        type="tel" 
-                        placeholder="+1 234 567 890"
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
-                        className="w-full bg-black/20 border border-white/10 pl-11 pr-4 py-3 rounded-xl focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30 text-sm transition-all placeholder:text-slate-500 backdrop-blur-xl shadow-inner font-medium"
-                        required
-                      />
-                    </div>
-                  ) : (
-                    <div className="relative">
-                      <Hash className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-slate-500" />
-                      <input 
-                        type="text" 
-                        placeholder="Verification Code"
-                        value={verificationCode}
-                        onChange={(e) => setVerificationCode(e.target.value)}
-                        className="w-full bg-black/20 border border-white/10 pl-11 pr-4 py-3 rounded-xl focus:outline-none focus:border-white/30 focus:ring-1 focus:ring-white/30 text-sm transition-all placeholder:text-slate-500 backdrop-blur-xl shadow-inner font-medium"
-                        required
-                      />
-                    </div>
-                  )}
-                  <div ref={recaptchaRef} />
-                </motion.div>
-              )}
-            </AnimatePresence>
-
+          <AnimatePresence mode="wait">
             {error && (
-              <motion.p 
-                initial={{ opacity: 0, y: -10 }}
+              <motion.div
+                key="auth-error"
+                initial={{ opacity: 0, y: -4 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="text-rose-400 text-[10px] font-medium text-center"
+                exit={{ opacity: 0 }}
+                className="mb-4 px-3.5 py-2.5 rounded-xl bg-[#c84b31]/10 border border-[#c84b31]/30 text-[#c84b31] text-xs font-medium"
               >
                 {error}
-              </motion.p>
+              </motion.div>
             )}
+          </AnimatePresence>
 
-            <button 
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full bg-gradient-to-r from-primary to-blue-600 text-white mt-4 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 hover:opacity-90 active:scale-[0.98] transition-all shadow-[0_8px_24px_rgba(59,130,246,0.3)] disabled:opacity-50 disabled:cursor-not-allowed border border-white/10"
-            >
-              {isSubmitting ? (
-                <div className="size-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              ) : (
-                <>
-                  {authMethod === 'phone' && !confirmationResult ? 'Send Code' : (isLogin ? 'Enter Workspace' : 'Create Account')}
-                  <ArrowRight className="size-4" />
-                </>
+          {method === 'email' || mode === 'signup' ? (
+            <form onSubmit={handleEmailSubmit} className="space-y-4">
+              {mode === 'signup' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#202020]/65 dark:text-[#f8f7f4]/65 mb-1.5">
+                    Full name
+                  </label>
+                  <div className="relative">
+                    <UserIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#202020]/40 dark:text-[#f8f7f4]/40" />
+                    <input
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Your name"
+                      className="editorial-input w-full rounded-xl pl-10 pr-4 py-2.5 text-sm min-h-[44px]"
+                    />
+                  </div>
+                </div>
               )}
-            </button>
-            
-            {authMethod === 'phone' && confirmationResult && (
-              <button 
-                type="button"
-                onClick={resetPhoneAuth}
-                className="w-full text-slate-500 text-[10px] font-bold uppercase tracking-widest hover:text-slate-300 transition-colors"
-              >
-                Change Phone Number
-              </button>
-            )}
-          </form>
 
-          <div className="mt-5 flex items-center gap-4">
-            <div className="h-px bg-white/5 flex-1" />
-            <span className="text-[9px] uppercase font-bold text-slate-600 tracking-widest">Secure Access</span>
-            <div className="h-px bg-white/5 flex-1" />
+              <div>
+                <label className="block text-xs font-medium text-[#202020]/65 dark:text-[#f8f7f4]/65 mb-1.5">
+                  Email address
+                </label>
+                <div className="relative">
+                  <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#202020]/40 dark:text-[#f8f7f4]/40" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="editorial-input w-full rounded-xl pl-10 pr-4 py-2.5 text-sm min-h-[44px]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#202020]/65 dark:text-[#f8f7f4]/65 mb-1.5">
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#202020]/40 dark:text-[#f8f7f4]/40" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="At least 6 characters"
+                    className="editorial-input w-full rounded-xl pl-10 pr-4 py-2.5 text-sm min-h-[44px]"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="btn-accent w-full rounded-xl py-3 text-sm font-semibold flex items-center justify-center gap-2 min-h-[46px] disabled:opacity-60"
+              >
+                {isSubmitting ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <>
+                    <span>{mode === 'login' ? 'Sign in' : 'Create account'}</span>
+                    <ArrowRight className="size-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          ) : confirmation ? (
+            <form onSubmit={handleVerifyOtp} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#202020]/65 dark:text-[#f8f7f4]/65 mb-1.5">
+                  Verification code sent to {phone}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value)}
+                  placeholder="123456"
+                  className="editorial-input w-full rounded-xl px-4 py-2.5 text-sm tracking-widest min-h-[44px]"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="btn-accent w-full rounded-xl py-3 text-sm font-semibold flex items-center justify-center gap-2 min-h-[46px] disabled:opacity-60"
+              >
+                {isSubmitting ? <Loader2 className="size-4 animate-spin" /> : 'Verify and continue'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSendOtp} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#202020]/65 dark:text-[#f8f7f4]/65 mb-1.5">
+                  Phone number
+                </label>
+                <div className="relative">
+                  <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#202020]/40 dark:text-[#f8f7f4]/40" />
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+14155551234"
+                    className="editorial-input w-full rounded-xl pl-10 pr-4 py-2.5 text-sm min-h-[44px]"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="btn-accent w-full rounded-xl py-3 text-sm font-semibold flex items-center justify-center gap-2 min-h-[46px] disabled:opacity-60"
+              >
+                {isSubmitting ? <Loader2 className="size-4 animate-spin" /> : 'Send code'}
+              </button>
+            </form>
+          )}
+
+          <div id="recaptcha-container" />
+
+          <div className="flex items-center gap-3 my-6">
+            <span className="h-px flex-1 bg-[#202020]/10 dark:bg-[#f8f7f4]/10" />
+            <span className="text-[11px] text-[#202020]/45 dark:text-[#f8f7f4]/45">or</span>
+            <span className="h-px flex-1 bg-[#202020]/10 dark:bg-[#f8f7f4]/10" />
           </div>
 
-          <button 
-            onClick={loginWithGoogle}
-            className="w-full mt-6 bg-white/10 text-white py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-3 hover:bg-white/20 active:scale-[0.98] transition-all shadow-[0_4px_20px_rgba(0,0,0,0.2)] border border-white/10 backdrop-blur-md"
+          <button
+            type="button"
+            onClick={handleGoogle}
+            disabled={isSubmitting}
+            className="w-full rounded-xl py-3 px-4 border border-[#202020]/15 dark:border-[#f8f7f4]/18 hover:border-[#202020]/35 dark:hover:border-[#f8f7f4]/35 text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors min-h-[46px] disabled:opacity-60"
           >
-            <svg className="size-4" viewBox="0 0 24 24">
-              <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-              <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-              <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
-              <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+            <svg className="size-4" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.24-.92 2.29-1.97 2.99v2.48h3.18c1.86-1.71 2.93-4.24 2.93-7.24 0-.7-.06-1.37-.18-2.02l-.05-.13z"
+              />
+              <path
+                fill="currentColor"
+                opacity="0.7"
+                d="M12.17 21c2.65 0 4.88-.88 6.5-2.38l-3.18-2.48c-.88.59-2 .94-3.32.94-2.55 0-4.72-1.72-5.49-4.04H3.4v2.56A9.82 9.82 0 0 0 12.17 21z"
+              />
+              <path
+                fill="currentColor"
+                opacity="0.5"
+                d="M6.68 13.04a5.88 5.88 0 0 1 0-3.78V6.7H3.4a9.83 9.83 0 0 0 0 8.9l3.28-2.56z"
+              />
+              <path
+                fill="currentColor"
+                opacity="0.85"
+                d="M12.17 6.92c1.44 0 2.74.5 3.76 1.47l2.82-2.82C17.04 3.96 14.82 3 12.17 3A9.82 9.82 0 0 0 3.4 6.7l3.28 2.56c.77-2.32 2.94-4.04 5.49-4.04z"
+              />
             </svg>
-            Sign in with Google
+            <span>Continue with Google</span>
           </button>
         </div>
-
-        <motion.div 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.6 }}
-          className="mt-5 flex items-center justify-center gap-2 text-slate-500 text-[9px]"
-        >
-          <Sparkles className="size-3 text-primary" />
-          <span>Powered by Gemini 3 Neural Engine</span>
-        </motion.div>
-      </motion.div>
+      </div>
     </div>
   );
 };

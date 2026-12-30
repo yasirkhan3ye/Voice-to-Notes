@@ -1,9 +1,9 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { 
-  auth, 
-  googleProvider, 
-  signInWithPopup, 
-  signOut, 
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import {
+  auth,
+  googleProvider,
+  signInWithPopup,
+  signOut,
   onAuthStateChanged,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -12,92 +12,125 @@ import {
   db,
   doc,
   setDoc,
+  updateDoc,
   getDoc,
-  ConfirmationResult
+  ConfirmationResult,
+  buildFirestoreErrorInfo,
+  OperationType,
 } from '../firebase';
 import { serverTimestamp } from 'firebase/firestore';
 
-interface User {
+export interface UserProfile {
   id: string;
   email: string;
   name: string;
   phoneNumber?: string;
+  customVocabulary: string[];
 }
 
 interface AuthContextType {
-  user: User | null;
+  user: UserProfile | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, name: string) => Promise<void>;
   logout: () => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   loginWithPhone: (phoneNumber: string, recaptchaVerifier: RecaptchaVerifier) => Promise<ConfirmationResult>;
+  updateVocabulary: (terms: string[]) => Promise<void>;
   refreshUser: () => Promise<void>;
 }
+
+const sanitizeVocabulary = (raw: unknown): string[] => {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim().slice(0, 60))
+        .filter(Boolean)
+    )
+  ).slice(0, 100);
+};
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const loadUserProfile = useCallback(async (firebaseUser: typeof auth.currentUser) => {
+    if (!firebaseUser) {
+      setUser(null);
+      return;
+    }
+
+    const fallbackProfile: UserProfile = {
+      id: firebaseUser.uid,
+      email: firebaseUser.email || '',
+      name: (firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'User').slice(0, 99),
+      phoneNumber: firebaseUser.phoneNumber || '',
+      customVocabulary: [],
+    };
+
+    try {
+      const userRef = doc(db, 'users', firebaseUser.uid);
+      const userDoc = await getDoc(userRef);
+
+      if (!userDoc.exists()) {
+        const newUser = {
+          id: fallbackProfile.id,
+          email: fallbackProfile.email,
+          phoneNumber: fallbackProfile.phoneNumber || '',
+          name: fallbackProfile.name,
+          customVocabulary: [],
+          createdAt: serverTimestamp(),
+        };
+        await setDoc(userRef, newUser);
+        setUser(fallbackProfile);
+      } else {
+        const data = userDoc.data() as Record<string, unknown>;
+        setUser({
+          id: typeof data.id === 'string' ? data.id : fallbackProfile.id,
+          email: typeof data.email === 'string' ? data.email : fallbackProfile.email,
+          name: typeof data.name === 'string' && data.name.trim() ? data.name : fallbackProfile.name,
+          phoneNumber:
+            typeof data.phoneNumber === 'string' ? data.phoneNumber : fallbackProfile.phoneNumber,
+          customVocabulary: sanitizeVocabulary(data.customVocabulary),
+        });
+      }
+    } catch (err) {
+      console.warn(
+        'Firestore profile init fallback:',
+        JSON.stringify(buildFirestoreErrorInfo(err, OperationType.GET, `users/${firebaseUser.uid}`))
+      );
+      setUser(fallbackProfile);
+    }
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       try {
-        if (firebaseUser) {
-          try {
-            // Check if user exists in Firestore, if not create
-            const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
-            if (!userDoc.exists()) {
-              const newUser = {
-                id: firebaseUser.uid,
-                email: firebaseUser.email || '',
-                name: firebaseUser.displayName || 'User',
-                phoneNumber: firebaseUser.phoneNumber || '',
-                createdAt: serverTimestamp()
-              };
-              await setDoc(doc(db, 'users', firebaseUser.uid), newUser);
-              setUser({
-                id: newUser.id,
-                email: newUser.email,
-                name: newUser.name,
-                phoneNumber: newUser.phoneNumber
-              });
-            } else {
-              const userData = userDoc.data() as any;
-              setUser({
-                id: userData.id,
-                email: userData.email,
-                name: userData.name,
-                phoneNumber: userData.phoneNumber
-              });
-            }
-          } catch (firestoreError: any) {
-            console.warn("Firestore error during auth init (possibly offline):", firestoreError);
-            // Fallback to basic user info if offline
-            setUser({
-              id: firebaseUser.uid,
-              email: firebaseUser.email || '',
-              name: firebaseUser.displayName || 'User',
-              phoneNumber: firebaseUser.phoneNumber || ''
-            });
-          }
-        } else {
-          setUser(null);
-        }
-      } catch (error) {
-        console.error("Auth state change error:", error);
-        setUser(null);
+        await loadUserProfile(firebaseUser);
       } finally {
         setLoading(false);
       }
     });
-
     return () => unsubscribe();
-  }, []);
+  }, [loadUserProfile]);
 
   const refreshUser = async () => {
-    // Firebase handles this automatically via onAuthStateChanged
+    if (auth.currentUser) {
+      await loadUserProfile(auth.currentUser);
+    }
+  };
+
+  const updateVocabulary = async (terms: string[]) => {
+    if (!user) return;
+    const cleaned = sanitizeVocabulary(terms);
+    await updateDoc(doc(db, 'users', user.id), {
+      customVocabulary: cleaned,
+    });
+    setUser((prev) => (prev ? { ...prev, customVocabulary: cleaned } : prev));
   };
 
   const login = async (email: string, password: string) => {
@@ -106,16 +139,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signup = async (email: string, password: string, name: string) => {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    // The onAuthStateChanged will handle the Firestore creation, 
-    // but we can also set the display name here if we want
-    // await updateProfile(userCredential.user, { displayName: name });
-    // For now, the Firestore creation in useEffect will use 'User' if displayName is null
-    // We can update the Firestore doc immediately if we want to ensure the name is set
+    const safeName = (name.trim() || 'User').slice(0, 99);
     await setDoc(doc(db, 'users', userCredential.user.uid), {
       id: userCredential.user.uid,
-      email: email,
-      name: name,
-      createdAt: serverTimestamp()
+      email: email.trim(),
+      phoneNumber: '',
+      name: safeName,
+      customVocabulary: [],
+      createdAt: serverTimestamp(),
+    });
+    setUser({
+      id: userCredential.user.uid,
+      email: email.trim(),
+      name: safeName,
+      phoneNumber: '',
+      customVocabulary: [],
     });
   };
 
@@ -127,8 +165,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error: any) {
-      console.error("Google Login Error:", error);
-      if (error.message.includes('deleted_client')) {
+      console.error('Google Login Error:', error);
+      if (typeof error?.message === 'string' && error.message.includes('deleted_client')) {
         throw new Error('The Google OAuth client is misconfigured. Please contact support.');
       }
       throw error;
@@ -140,7 +178,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signup, logout, loginWithGoogle, loginWithPhone, refreshUser }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        login,
+        signup,
+        logout,
+        loginWithGoogle,
+        loginWithPhone,
+        updateVocabulary,
+        refreshUser,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

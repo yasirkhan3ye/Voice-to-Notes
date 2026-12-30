@@ -2,41 +2,143 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "User profile information",
+      "description": "Private user profile supporting Google, Email/Password, and Phone-only accounts with custom transcription vocabulary",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "email": { "type": "string", "format": "email" },
-        "name": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Email address or empty string for phone-only accounts"
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^(\\+[0-9]{6,15})?$",
+          "description": "E.164 phone number or empty string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 99
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "customVocabulary": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "description": "Personal dictionary of names, brands, and terms for accurate transcription"
+        }
       },
-      "required": ["id", "email", "name"]
+      "required": ["id", "name", "createdAt"]
     },
     "Note": {
       "title": "Note",
-      "description": "A translation note",
+      "description": "Compact user-owned voice note with deduplicated fields and selective gzip compression; compatible with legacy note documents",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "originalText": { "type": "string" },
-        "translatedText": { "type": "string" },
-        "sourceLang": { "type": "string" },
-        "targetLang": { "type": "string" },
-        "category": { "type": "string" },
-        "timestamp": { "type": "integer" }
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lang": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5000
+        },
+        "textGzip": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000,
+          "description": "Base64-encoded gzip payload used only when shorter than plain text"
+        },
+        "enc": {
+          "type": "string",
+          "enum": ["gzip"]
+        },
+        "translatedText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5000
+        },
+        "targetLang": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "timestamp": {
+          "type": "integer"
+        }
       },
-      "required": ["id", "userId", "originalText", "translatedText", "sourceLang", "targetLang", "category", "timestamp"]
+      "required": ["userId", "lang", "category", "timestamp"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "User-defined custom category for organizing voice notes",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "color": {
+          "type": "string",
+          "enum": ["blue", "purple", "amber", "rose", "emerald", "indigo", "pink", "slate"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "name", "color", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profile documents"
+      "description": "Private user profile documents keyed by auth UID"
     },
     "/notes/{noteId}": {
       "schema": "Note",
-      "description": "Translation notes collection"
+      "description": "Compact user-owned voice notes collection"
+    },
+    "/categories/{categoryId}": {
+      "schema": "Category",
+      "description": "User-owned custom categories collection"
     }
   }
 }

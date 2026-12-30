@@ -1,90 +1,169 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // ===============================================================
-    // Assumed Data Model
-    // ===============================================================
-    //
-    // Collection: users
-    // Document ID: userId (matches auth.uid)
-    // Fields:
-    //   - id: string (required)
-    //   - email: string (required)
-    //   - name: string (required)
-    //   - createdAt: timestamp (required)
-    //
-    // Collection: notes
-    // Document ID: noteId
-    // Fields:
-    //   - id: string (required)
-    //   - userId: string (required)
-    //   - originalText: string (required)
-    //   - translatedText: string (required)
-    //   - sourceLang: string (required)
-    //   - targetLang: string (required)
-    //   - category: string (required)
-    //   - timestamp: number (required)
-    //
-    // ===============================================================
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
 
     // ===============================================================
     // Helper Functions
     // ===============================================================
-    
-    function isAuthenticated() {
+    function isSignedIn() {
       return request.auth != null;
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isDocOwner() {
-      return isAuthenticated() && request.auth.uid == resource.data.userId;
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() > 0 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidEmail(email) {
-      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+      return email is string &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidPhone(phone) {
+      return phone is string &&
+             phone.size() <= 30 &&
+             phone.matches("^(\\+[0-9]{6,15})?$");
+    }
+
+    function isValidVocabulary(vocab) {
+      return vocab is list &&
+             vocab.size() <= 100 &&
+             (vocab.size() == 0 || (vocab[0] is string && vocab[0].size() >= 1 && vocab[0].size() <= 60)) &&
+             (vocab.size() == 0 || (vocab[vocab.size() - 1] is string && vocab[vocab.size() - 1].size() >= 1 && vocab[vocab.size() - 1].size() <= 60));
     }
 
     function isValidUser(data) {
-      return data.keys().hasOnly(['id', 'email', 'name', 'createdAt']) &&
+      return data.keys().hasAll(['id', 'name', 'createdAt']) &&
+             data.keys().hasOnly(['id', 'email', 'phoneNumber', 'name', 'createdAt', 'customVocabulary']) &&
              data.id == request.auth.uid &&
-             data.email is string && isValidEmail(data.email) &&
-             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
-             data.createdAt is timestamp;
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 99 &&
+             data.createdAt is timestamp &&
+             (!('email' in data) || data.email == '' || isValidEmail(data.email)) &&
+             (!('phoneNumber' in data) || isValidPhone(data.phoneNumber)) &&
+             (!('customVocabulary' in data) || isValidVocabulary(data.customVocabulary)) &&
+             (
+               ('email' in data && data.email is string && data.email.size() > 0) ||
+               ('phoneNumber' in data && data.phoneNumber is string && data.phoneNumber.size() > 0)
+             );
+    }
+
+    function isValidCompactNote(data) {
+      let hasPlainText = ('text' in data) && !('textGzip' in data) && !('enc' in data) &&
+                         data.text is string && data.text.size() >= 1 && data.text.size() <= 5000;
+      let hasGzipText = ('textGzip' in data) && ('enc' in data) && !('text' in data) &&
+                        data.enc == 'gzip' &&
+                        data.textGzip is string && data.textGzip.size() >= 1 && data.textGzip.size() <= 6000;
+
+      return data.keys().hasAll(['userId', 'lang', 'category', 'timestamp']) &&
+             data.keys().hasOnly(['userId', 'lang', 'text', 'textGzip', 'enc', 'translatedText', 'targetLang', 'category', 'timestamp']) &&
+             data.userId == request.auth.uid &&
+             data.lang is string && data.lang.size() >= 1 && data.lang.size() <= 60 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+             data.timestamp is number && data.timestamp > 0 &&
+             (hasPlainText || hasGzipText) &&
+             (!('translatedText' in data) || (data.translatedText is string && data.translatedText.size() >= 1 && data.translatedText.size() <= 5000)) &&
+             (!('targetLang' in data) || (data.targetLang is string && data.targetLang.size() >= 1 && data.targetLang.size() <= 60));
+    }
+
+    function isValidLegacyNote(data) {
+      return data.keys().hasAll(['id', 'userId', 'originalText', 'translatedText', 'sourceLang', 'targetLang', 'category', 'timestamp']) &&
+             data.keys().hasOnly(['id', 'userId', 'originalText', 'translatedText', 'sourceLang', 'targetLang', 'category', 'timestamp']) &&
+             isValidId(data.id) &&
+             data.userId == request.auth.uid &&
+             data.originalText is string && data.originalText.size() >= 1 && data.originalText.size() <= 5000 &&
+             data.translatedText is string && data.translatedText.size() >= 1 && data.translatedText.size() <= 5000 &&
+             data.sourceLang is string && data.sourceLang.size() >= 1 && data.sourceLang.size() <= 60 &&
+             data.targetLang is string && data.targetLang.size() >= 1 && data.targetLang.size() <= 60 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+             data.timestamp is number && data.timestamp > 0;
     }
 
     function isValidNote(data) {
-      return data.keys().hasOnly(['id', 'userId', 'originalText', 'translatedText', 'sourceLang', 'targetLang', 'category', 'timestamp']) &&
-             data.id is string &&
+      return isValidCompactNote(data) || isValidLegacyNote(data);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'color', 'createdAt']) &&
+             data.keys().hasOnly(['id', 'userId', 'name', 'color', 'createdAt']) &&
+             isValidId(data.id) &&
              data.userId == request.auth.uid &&
-             data.originalText is string && data.originalText.size() < 5000 &&
-             data.translatedText is string && data.translatedText.size() < 5000 &&
-             data.sourceLang is string &&
-             data.targetLang is string &&
-             data.category is string &&
-             data.timestamp is number;
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.color is string && data.color in ['blue', 'purple', 'amber', 'rose', 'emerald', 'indigo', 'pink', 'slate'] &&
+             data.createdAt is timestamp;
     }
 
     // ===============================================================
-    // Rules
+    // Collections
     // ===============================================================
-
     match /users/{userId} {
-      allow read: if isOwner(userId);
-      allow create: if isOwner(userId) && isValidUser(request.resource.data);
-      allow update: if isOwner(userId) && isValidUser(request.resource.data) && 
-                      request.resource.data.id == resource.data.id &&
-                      request.resource.data.createdAt == resource.data.createdAt;
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().createdAt == request.time;
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().id == existing().id &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phoneNumber', 'customVocabulary']);
+      allow delete: if false;
     }
 
     match /notes/{noteId} {
-      allow read: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid);
-      allow create: if isAuthenticated() && isValidNote(request.resource.data);
-      allow update: if isDocOwner() && isValidNote(request.resource.data) &&
-                      request.resource.data.userId == resource.data.userId;
-      allow delete: if isDocOwner();
+      allow get: if isSignedIn() && isValidId(noteId) && (resource == null || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(noteId) &&
+                       isValidNote(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(noteId) &&
+                       isValidNote(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().timestamp == existing().timestamp &&
+                       (!('id' in existing()) || !('id' in incoming()) || incoming().id == existing().id) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['id', 'text', 'textGzip', 'enc', 'lang', 'originalText', 'translatedText', 'sourceLang', 'targetLang', 'category']);
+      allow delete: if isSignedIn() && isValidId(noteId) && existing().userId == request.auth.uid;
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isSignedIn() && isValidId(categoryId) && (resource == null || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(categoryId) &&
+                       isValidCategory(incoming()) &&
+                       incoming().id == categoryId &&
+                       incoming().createdAt == request.time;
+      allow update: if isSignedIn() &&
+                       isValidId(categoryId) &&
+                       isValidCategory(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().id == existing().id &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color']);
+      allow delete: if isSignedIn() && isValidId(categoryId) && existing().userId == request.auth.uid;
     }
   }
 }
